@@ -162,22 +162,38 @@ describe('read tools', () => {
     ])
   })
 
-  it('github_get_rate_limit projects every resource family', async () => {
+  it('github_get_rate_limit keeps the relevant families and drops the noise', async () => {
     const { api, calls } = makeApi({
       '/rate_limit': {
         resources: {
           core: { limit: 5000, remaining: 4321, used: 679, reset: 1_700_000_000 },
           search: { limit: 30, remaining: 0, used: 30, reset: 1_700_000_060 },
+          audit_log: { limit: 1750, remaining: 1750, used: 0, reset: 1_700_000_000 },
+          scim: { limit: 15000, remaining: 0, used: 15000, reset: 1_700_000_000 },
         },
       },
     })
     const result = await tool(build(api), 'github_get_rate_limit').execute({}, EXEC)
     expect(result).toMatchObject({ ok: true })
     const resources = (result as { resources: Record<string, Record<string, unknown>> }).resources
-    expect(resources.core).toMatchObject({ limit: 5000, remaining: 4321, used: 679 })
+    expect(resources.core).toMatchObject({ limit: 5000, remaining: 4321 })
     expect(typeof resources.core!.reset_iso).toBe('string')
-    expect(resources.search).toMatchObject({ remaining: 0 })
+    // Irrelevant family with headroom is dropped to keep the answer small …
+    expect(resources.audit_log).toBeUndefined()
+    // … but an exhausted one is always surfaced: its zero is the actionable fact.
+    expect(resources.scim).toMatchObject({ remaining: 0 })
+    expect(result).toMatchObject({ families_omitted: 1 })
     expect(calls[0]!.path).toBe('/rate_limit')
+  })
+
+  it('github_get_rate_limit returns the full table on demand', async () => {
+    const { api } = makeApi({
+      '/rate_limit': { resources: { core: { limit: 5000, remaining: 4999, reset: 1_700_000_000 }, scim: { limit: 15000, remaining: 15000 } } },
+    })
+    const result = await tool(build(api), 'github_get_rate_limit').execute({ include_all: true }, EXEC)
+    const resources = (result as { resources: Record<string, unknown> }).resources
+    expect(Object.keys(resources).sort()).toEqual(['core', 'scim'])
+    expect(result).toMatchObject({ families_omitted: 0 })
   })
 })
 

@@ -41,11 +41,22 @@
 - `peerDependencies` now also accepts DSH `0.3.0-rc.1` (it already was in
   `engines.dsh`; the two ranges disagreed).
 
+### Fixed (found by post-restart runtime test)
+
+- **`github_get_rate_limit` was returning all 16 resource families** (~2.5 KB of
+  JSON) to answer "how much budget do I have left". The default answer now
+  carries only the families this plugin can exhaust — core / search / graphql /
+  code_search / integration_manifest — plus any other family already sitting at
+  zero, because a zero is the actionable part. `include_all: true` restores the
+  full table, and `used`/`reset_epoch` are gone (the epoch was derivable from
+  `reset_iso`). Measured against the live API: 2.5 KB → 648 bytes.
+
 ### Tests
 
-- 102 vitest cases (was 85). New coverage: registration split invariants,
+- 103 vitest cases (was 85). New coverage: registration split invariants,
   merge/close/review payloads, destructive delete, GraphQL envelope + errors,
-  rate-limit projection, search zero-result relief.
+  rate-limit projection (default filter, exhausted-family passthrough,
+  `include_all`), search zero-result relief.
 
 ## 1.1.1 (2026-10-04)
 

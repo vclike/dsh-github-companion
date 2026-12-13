@@ -1230,31 +1230,47 @@ function getCommitTool(api: GithubApi): ToolDefinition {
   })
 }
 
+/** Resource families that actually gate this plugin's tools. */
+const NOTABLE_RATE_LIMIT_FAMILIES = ['core', 'search', 'graphql', 'code_search', 'integration_manifest']
+
 function getRateLimitTool(api: GithubApi): ToolDefinition {
   return defineTool({
     name: 'github_get_rate_limit',
     description:
-      'Remaining GitHub API request budget right now, per resource family (core / search / graphql / integration_manifest) with reset timestamps. Costs no quota. Call it when requests start failing 403/429 to learn how long to wait instead of guessing.',
-    parameters: {},
+      'Remaining GitHub API request budget, per resource family, with reset timestamps. Costs no quota. By default returns only the families this plugin can exhaust (core / search / graphql / code_search / integration_manifest) plus any other family already at zero; pass include_all for the full table. Call it when requests start failing 403/429 to learn how long to wait instead of guessing.',
+    parameters: {
+      include_all: {
+        type: 'boolean',
+        description: 'Return every resource family GitHub reports (16+), not just the relevant ones. Default false.',
+      },
+    },
     output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
-    async execute(_args, exec): Promise<Value> {
+    async execute(args, exec): Promise<Value> {
       const response = await api.getRateLimit(exec.signal)
       if (!response.ok) return failure(response.status, response.data)
       const data = response.data as {
         resources?: Record<string, { limit?: number; remaining?: number; used?: number; reset?: number }>
       }
-      const resources = data.resources ?? {}
+      const all = data.resources ?? {}
+      const includeAll = args.include_all === true
       const projected: Record<string, JsonValue> = {}
-      for (const [name, entry] of Object.entries(resources)) {
+      for (const [name, entry] of Object.entries(all)) {
+        // Default view: the families this plugin's tools consume, plus any
+        // family that is already exhausted (its zero is the actionable fact).
+        const notable = NOTABLE_RATE_LIMIT_FAMILIES.includes(name)
+        const exhausted = typeof entry.remaining === 'number' && entry.remaining === 0
+        if (!includeAll && !notable && !exhausted) continue
         projected[name] = {
           limit: num(entry.limit),
           remaining: num(entry.remaining),
-          used: num(entry.used),
-          reset_epoch: num(entry.reset),
           reset_iso: typeof entry.reset === 'number' ? new Date(entry.reset * 1000).toISOString() : null,
         }
       }
-      return { ok: true, resources: projected }
+      return {
+        ok: true,
+        resources: projected,
+        families_omitted: includeAll ? 0 : Object.keys(all).length - Object.keys(projected).length,
+      }
     },
   })
 }

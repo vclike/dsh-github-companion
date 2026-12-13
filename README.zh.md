@@ -265,7 +265,7 @@ node scripts/verify-load.mjs
 四层，由快到全（不涉及任何付费服务——这里排的只是耗时和搭建成本）：
 
 ```bash
-# L1 — 离线：类型 + 102 个单测（client/tools/gate，mock fetch）
+# L1 — 离线：类型 + 103 个单测（client/tools/gate，mock fetch）
 npm run typecheck && npm test
 
 # L2 — 包能被 profile 的 link 布局加载
