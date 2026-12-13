@@ -43,13 +43,21 @@ type SkillsContext = Context & { skills: { register(definition: SkillDefinition)
  * Strip the YAML frontmatter block from SKILL.md and return the description
  * plus the instruction body. A malformed or missing block falls back to the
  * full text as the body (same lenient parse as the former guide bundle).
+ *
+ * v1.2.0: normalize the input first. A UTF-8 BOM (`\uFEFF`) or CRLF line
+ * endings used to defeat the `startsWith('---\n')` probe, so the whole
+ * frontmatter leaked into the skill body and the `description` stayed
+ * undefined — silently, because the old assertion only checked that the body
+ * did not start with `---`. Normalizing keeps the parse working whatever the
+ * checkout's line-ending policy is.
  */
 function splitFrontmatter(text: string): { description: string | undefined; body: string } {
-  if (!text.startsWith('---\n')) return { description: undefined, body: text }
-  const end = text.indexOf('\n---', 4)
-  if (end < 0) return { description: undefined, body: text }
-  const meta = text.slice(4, end)
-  const body = text.slice(end + 4).replace(/^\n+/, '')
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  if (!normalized.startsWith('---\n')) return { description: undefined, body: normalized }
+  const end = normalized.indexOf('\n---', 4)
+  if (end < 0) return { description: undefined, body: normalized }
+  const meta = normalized.slice(4, end)
+  const body = normalized.slice(end + 4).replace(/^\n+/, '')
   const match = /^description:\s*(.+)$/m.exec(meta)
   return { description: match?.[1]?.trim(), body }
 }

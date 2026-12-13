@@ -1,8 +1,8 @@
 # dsh-github-companion
 
-> DeepSeek Harness 插件：AI 操作 GitHub 的完整集成——33 个 REST/GraphQL 工具 + 进程内权限门 + 成本纪律 companion skill，零 gh CLI 依赖。
+> DeepSeek Harness 插件：AI 操作 GitHub 的完整集成——41 个 REST/GraphQL 工具 + 进程内权限门 + 成本纪律 companion skill，零 gh CLI 依赖。
 >
-> DeepSeek Harness plugin: complete GitHub integration for AI agents — 33 REST/GraphQL tools + in-process permission gate + cost-discipline companion skill, zero `gh` CLI dependency.
+> DeepSeek Harness plugin: complete GitHub integration for AI agents — 41 REST/GraphQL tools + in-process permission gate + cost-discipline companion skill, zero `gh` CLI dependency.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -18,7 +18,7 @@ This package mounts as **three cordis bundles** sharing one install:
 
 | Mount point | Purpose |
 |---|---|
-| `github-companion` | Registers 33 `github_*` tools on `ctx.tools`. Always-on read/discovery; opt-in writes/clone/repo-creation. |
+| `github-companion` | Registers 41 `github_*` tools on `ctx.tools`. Always-on read/discovery; independent PR-read switch; opt-in writes / destructive / GraphQL / clone / repo-creation. |
 | `github-companion-gate` | Worked example of the host's `tools/pre-execute` permission seam. Three modes, three actions, fail-open under full-access posture. |
 | `github-companion-usage` | Bundles the package-root `SKILL.md` (capability map, result conventions, workflow recipes, failure playbook) as one on-demand agent skill. |
 
@@ -42,25 +42,43 @@ Talk to your agent in plain language — it picks the right tools itself:
 | "Open an issue upstream about this bug" | files a well-formed issue after you approve | `create_issue` |
 | "Show me how repo X implements Y" | reads and searches any public code without leaving the chat | `get_file_contents` · `search_code` |
 
-### Tool surface (33 total, registered per switches)
+### Tool surface (41 total, registered per switches)
 
-**Read / discovery — always on (21 tools):**
+**Read / discovery — always on (24 tools):**
 `github_get_me`, `github_get_repository`, `github_get_file_contents`,
-`github_get_file_tree`, `github_list_commits`, `github_list_contributors`,
+`github_get_file_tree`, `github_list_commits`, `github_get_commit`,
+`github_list_branches`, `github_list_contributors`,
 `github_list_languages`, `github_list_tags`, `github_search_repositories`,
 `github_search_code`, `github_search_issues`, `github_list_issues`,
 `github_get_issue`, `github_list_releases`, `github_latest_release`,
 `github_list_starred`, `github_list_forks`, `github_list_watched`,
 `github_list_notifications`, `github_list_my_repositories`,
-`github_get_commit_activity`.
+`github_get_commit_activity`, `github_get_rate_limit`.
+
+**Pull-request reads** — switchable (`enablePullRequestReads`, default **on**),
+fully independent of every write switch:
+`github_list_pull_requests`, `github_get_pull_request`.
 
 **Issue writes** — switchable (`enableIssueWrites`, default **on**):
-`github_create_issue`, `github_update_issue`, `github_add_issue_comment`.
+`github_create_issue`, `github_update_issue`, `github_add_issue_comment`
+(the same comment endpoint covers pull requests).
 
 **Git data writes** — switchable (`enableGitDataTools`, default **off**):
-`github_list_pull_requests`, `github_get_pull_request`, `github_create_branch`,
-`github_create_or_update_file`, `github_push_files`,
-`github_create_pull_request`, `github_create_release`, `github_sync_fork`.
+`github_create_branch`, `github_create_or_update_file`, `github_push_files`,
+`github_create_pull_request`, `github_create_pull_request_review`
+(APPROVE / REQUEST_CHANGES / COMMENT), `github_create_release`,
+`github_sync_fork`.
+
+**Destructive** — switchable (`enableDestructiveTools`, default **off**):
+`github_merge_pull_request` (merge / squash / rebase),
+`github_close_pull_request` (close or reopen), `github_delete_file`
+(one file, irreversible via API). All three belong to `GITHUB_WRITE_TOOLS`,
+so the permission gate always inspects them.
+
+**GraphQL** — switchable (`enableGraphql`, default **off**): `github_graphql`
+— raw v4 documents for fields the REST surface cannot reach (discussions,
+project items). Because a document may carry a `mutation`, the tool is
+classified as a **write** tool and always passes the gate.
 
 **Repo creation** — switchable (`enableRepoCreation`, default **off**):
 `github_create_repository` — **always creates a private repository**; there
@@ -92,7 +110,7 @@ subprocess it needs. The trade-offs that drove that choice:
 | Sandbox / Windows | Pure JS, deterministic | `gh.exe` may not exist in headless / sandboxed setups |
 | Testability | `fetchImpl` mock in unit tests | Subprocess black box, output parsing fragile |
 | Debugging | Same code path as `curl -H "Authorization: Bearer …"` | Translates between gh surface and wire format |
-| GraphQL support | Native (`github_graphql` for queries the REST surface can't reach) | Has `gh api graphql` but with extra shell escaping |
+| GraphQL support | Native (`github_graphql` for queries the REST surface can't reach; carries mutations → default off, always gated as a write) | Has `gh api graphql` but with extra shell escaping |
 
 If a future deployment legitimately needs `gh` (e.g. a GHES instance
 behind a firewall that drops REST but lets SSH escape), a `useGhCli`
@@ -179,7 +197,10 @@ projected from the exported Config schemas; before 0.1.7 the same fields
 lived in runtime settings namespaces of the same names:
 
 - **`github-tools`** (rendered as "GitHub" section): `enableIssueWrites`,
-  `enableGitDataTools`, `enableRepoCreation`, `enableCloneTools`,
+  `enableGitDataTools`, `enablePullRequestReads` (PR reads, default **on**,
+  decoupled from writes), `enableDestructiveTools` (merge/close a PR, delete a
+  file; default **off**), `enableGraphql` (default **off**),
+  `enableRepoCreation`, `enableCloneTools`,
   `workspaceRoot`, `proxyUrl`, `actionsGuardEnabled`,
   `actionsGuardTagCooldownMinutes`, and the write-only `token` field.
 - **`github-permission-gate`** (rendered as "GitHub · Permission gate";
@@ -300,6 +321,9 @@ cancellation), and the CI hardening template.
         maxFileBytes: 262144
         enableIssueWrites: true
         enableGitDataTools: false
+        enablePullRequestReads: true
+        enableDestructiveTools: false
+        enableGraphql: false
         enableRepoCreation: false
         actionsGuardEnabled: true
         actionsGuardRefuseOnInProgress: true
@@ -329,7 +353,7 @@ migration.
 ```bash
 npm install
 npm run typecheck   # tsc --noEmit
-npm test            # vitest (83 tests, offline)
+npm test            # vitest (100 tests, offline)
 npm run test:coverage
 npm run build       # emit lib/
 node scripts/verify-load.mjs   # run inside a scratch profile dir after `dsh plugin add`

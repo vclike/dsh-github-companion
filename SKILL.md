@@ -1,4 +1,4 @@
-﻿---
+---
 name: dsh-github-companion
 description: 如何正确驱动已安装的 dsh-github-companion 工具集完成 GitHub 任务。只要会话中可用工具包含 github_get_me / github_search_repositories / github_push_files / github_create_repository 等任何 github_* 工具，或用户提出"上传项目到 GitHub / 建新仓库 / 管理 issue / 研究某个开源项目 / 看某仓库最近更新 / 克隆、检出或下载某个仓库的代码"类需求，先读本技能再动手——它包含能力开关地图、结果约定、权限前置、标准配方和故障速查，能避免反复试错（匿名限速、空仓推失败、重名 422、误建公开仓等）。
 ---
@@ -22,9 +22,12 @@ description: 如何正确驱动已安装的 dsh-github-companion 工具集完成
 
 | 层 | 工具 | 注册条件 | 备注 |
 |---|---|---|---|
-| 只读（常驻） | get_me / get_repository / get_file_contents / list_commits / search_repositories / search_code / search_issues / list_issues / get_issue / **list_releases** / **latest_release** / **list_starred** / **list_forks** / **list_watched** / **list_notifications** | 总是 | 匿名不可用：star/fork/watch/通知四张个人表 |
-| Issue 写 | create_issue / update_issue / add_issue_comment | 开关默认开 | 每次弹审批 |
-| Git 数据写 | list/get_pull_requests, create_branch, create_or_update_file, push_files, create_pull_request, **create_release**, **sync_fork** | 开关默认关 | 每次弹审批；sync_fork 仅快进合并，冲突报 merge_conflict |
+| 只读（常驻） | get_me / get_repository / get_file_contents / list_commits / **get_commit** / **list_branches** / search_repositories / search_code / search_issues / list_issues / get_issue / **list_releases** / **latest_release** / **list_starred** / **list_forks** / **list_watched** / **list_notifications** / **get_rate_limit** | 总是 | 匿名不可用：star/fork/watch/通知四张个人表；get_rate_limit 不消耗配额 |
+| PR 只读 | list_pull_requests / get_pull_request | `enablePullRequestReads` 默认**开** | 与写开关完全解耦：读 PR 不需要任何写能力 |
+| Issue 写 | create_issue / update_issue / add_issue_comment | `enableIssueWrites` 默认开 | 每次弹审批；**PR 评论也用 add_issue_comment**（共用 issues 评论端点） |
+| Git 数据写 | create_branch, create_or_update_file, push_files, create_pull_request, **create_pull_request_review**, **create_release**, **sync_fork** | `enableGitDataTools` 默认关 | 每次弹审批；sync_fork 仅快进合并，冲突报 merge_conflict |
+| 破坏性 | **merge_pull_request** / **close_pull_request** / **delete_file** | `enableDestructiveTools` 默认**关** | 三条都进 GITHUB_WRITE_TOOLS，权限门必拦；API 侧不可撤销 |
+| GraphQL | **graphql** | `enableGraphql` 默认**关** | 可携带 mutation，因此按**写工具**分类、始终经过权限门 |
 | 建仓 | create_repository | 开关默认关 | 强制私有 |
 | 目录树 | get_file_tree | 只读恒开 | 一次调用递归列出整棵树；truncated=true 时改分目录读或克隆 |
 | 我的仓库 | list_my_repositories | 只读恒开 | 含自己的私有仓；用户说"我的仓库"时先调它，别让用户口述 owner/repo |
@@ -122,11 +125,25 @@ watchlist 来源（按优先级）：用户点名的 `owner/repo` 列表；用�
    合并；`merge_conflict` 时如实告知需手动处理，不要尝试强行覆盖
 4. 同步属于写操作，每个都会弹审批
 
+### J. PR 收尾（评审 → 合并 / 关闭）
+
+只在用户明确要"帮我把这个 PR 处理掉"时走这条；每一步都是写操作，会弹审批。
+
+1. `github_get_pull_request` —— 先确认 state / draft / mergeable 相关信号；
+   需要看改动就 `github_list_commits` + `github_get_commit`，不要凭标题猜。
+2. 评审：`github_create_pull_request_review { event: 'APPROVE'|'REQUEST_CHANGES'|'COMMENT', body }`
+   —— 非 APPROVE 必须带 body（工具本地就拦，不会白发请求）；批准自己的 PR 会被 GitHub 422。
+3. 合并：`github_merge_pull_request { merge_method }` —— 405 = GitHub 认为不可合并
+   （冲突／必需检查未过），409 = 头分支落后 base；这两种都要如实回报，不要反复重试。
+4. 只关闭不合并：`github_close_pull_request`（`reopen: true` 可重开）。
+5. 发现自己无法合并但用户坚持：先 `github_get_rate_limit` 排除限额问题，再考虑网页。
+
 ## 5. 硬边界（不要尝试）
 
 - **建不了公开仓库**：工具强制 `private:true` 且没有可见性参数——这是设计而非缺陷。
   用户要公开时，指引其到网页 仓库 Settings → Danger Zone 手动切换。
-- 没有"删除仓库/删除文件"工具；破坏性操作天然不在能力内。
+- **没有"删除仓库"工具**；`github_delete_file` 只能删**单个文件**且需
+  `enableDestructiveTools` 打开，API 侧不可撤销——调用前必须让用户确认路径。
 - `push_files` 只快进（fast-forward），远端有新提交时会失败——重新拉取基线再推。
 
 ## 6. 故障速查
@@ -134,11 +151,13 @@ watchlist 来源（按优先级）：用户点名的 `owner/repo` 列表；用�
 | 症状 | 含义 | 处置 |
 |---|---|---|
 | 401 | 令牌失效/被撤销 | 让用户重新生成并在设置里更新 |
-| 403 + rate limit | 匿名限额或次级限制 | 等 Retry-After；建议配令牌 |
+| 403 + rate limit | 匿名限额或次级限制 | 先 `github_get_rate_limit` 看余量与重置时间；等 Retry-After 或建议配令牌 |
+| 405 / 409（merge） | 不可合并 / 头分支落后 | 如实回报冲突或必需检查未过，不要重试轰炸 |
+| 422（review） | GitHub 拒绝该评审 | 常见：批准自己的 PR、非 APPROVE 缺 body、无权限 |
 | 404 | 私有仓未授权或不存在 | 核对仓库名；检查令牌 Repository access 范围 |
 | 422 already_exists | 重名 | 复用或改名（见配方 A.4） |
 | 推送报"分支不存在" | 空仓库 | 建仓用 auto_init，或先造初始提交 |
-| 工具根本不存在 | 开关未开 | 引导设置界面开启对应层 |
+| 工具根本不存在 | 开关未开 | 引导设置界面开启对应层（PR 只读只需 `enablePullRequestReads`，无需开写） |
 
 
 

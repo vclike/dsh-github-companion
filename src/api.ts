@@ -254,6 +254,129 @@ export class GithubApi {
   }
 
   /**
+   * Merge a pull request. 200 = merged (`merged: true`), 405 = not mergeable,
+   * 409 = head behind base (documented domain failures, not exceptions).
+   */
+  mergePullRequest(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    body: { merge_method?: 'merge' | 'squash' | 'rebase'; commit_title?: string; commit_message?: string },
+    signal?: AbortSignal,
+  ): Promise<GithubResponse<unknown>> {
+    return this.client.request(`/repos/${enc(owner)}/${enc(repo)}/pulls/${pullNumber}/merge`, {
+      method: 'PUT',
+      body,
+      signal,
+    })
+  }
+
+  /** Patch a pull request (state=closed closes it; no separate close endpoint). */
+  updatePullRequest(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    body: { state?: 'open' | 'closed'; title?: string; body?: string; base?: string },
+    signal?: AbortSignal,
+  ): Promise<GithubResponse<PullRequestItem>> {
+    return this.client.request(`/repos/${enc(owner)}/${enc(repo)}/pulls/${pullNumber}`, {
+      method: 'PATCH',
+      body,
+      signal,
+    })
+  }
+
+  /**
+   * Submit a pull-request review. `event` decides whether it is an approval,
+   * a change request, or a plain comment — 422 when GitHub refuses
+   * (e.g. approving your own PR).
+   */
+  createPullRequestReview(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    body: { body?: string; event?: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' },
+    signal?: AbortSignal,
+  ): Promise<GithubResponse<unknown>> {
+    return this.client.request(`/repos/${enc(owner)}/${enc(repo)}/pulls/${pullNumber}/reviews`, {
+      method: 'POST',
+      body,
+      signal,
+    })
+  }
+
+  // ---------- branches + single commits ----------
+
+  listBranches(
+    owner: string,
+    repo: string,
+    opts: { perPage?: number; page?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<GithubResponse<unknown[]>> {
+    return this.client.request(`/repos/${enc(owner)}/${enc(repo)}/branches`, {
+      query: { per_page: opts.perPage, page: opts.page },
+      signal,
+    })
+  }
+
+  /** One commit by SHA / branch / tag: message, author, files changed. */
+  getCommit(owner: string, repo: string, ref: string, signal?: AbortSignal): Promise<GithubResponse<unknown>> {
+    return this.client.request(`/repos/${enc(owner)}/${enc(repo)}/commits/${encodePath(ref)}`, { signal })
+  }
+
+  // ---------- destructive single-file delete ----------
+
+  /**
+   * Delete ONE file with a commit (Contents API DELETE). Symmetric to
+   * {@link createOrUpdateFile}: GitHub requires the blob SHA of the file
+   * being deleted when the branch is not the default one.
+   */
+  deleteFile(
+    owner: string,
+    repo: string,
+    path: string,
+    body: { message: string; branch?: string; sha?: string },
+    signal?: AbortSignal,
+  ): Promise<GithubResponse<unknown>> {
+    const payload: Record<string, unknown> = { message: body.message }
+    if (body.branch) payload.branch = body.branch
+    if (body.sha) payload.sha = body.sha
+    return this.client.request(`/repos/${enc(owner)}/${enc(repo)}/contents/${encodePath(path)}`, {
+      method: 'DELETE',
+      body: payload,
+      signal,
+    })
+  }
+
+  // ---------- rate limit + raw GraphQL ----------
+
+  /**
+   * Remaining request budget for every resource family (core / search /
+   * graphql / integration_manifest). Costs nothing against the limit itself.
+   */
+  getRateLimit(signal?: AbortSignal): Promise<GithubResponse<unknown>> {
+    return this.client.request('/rate_limit', { signal })
+  }
+
+  /**
+   * Raw GraphQL query. The endpoint is `/graphql` on api.github.com; GHES
+   * exposes it at `/api/graphql`, so `apiBaseUrl` must already point at the
+   * right root. GraphQL can express mutations — the tool layer classifies it
+   * as a write tool so the permission gate always inspects the call.
+   */
+  graphql(
+    query: string,
+    variables?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<GithubResponse<unknown>> {
+    return this.client.request('/graphql', {
+      method: 'POST',
+      body: variables ? { query, variables } : { query },
+      signal,
+    })
+  }
+
+  /**
    * Create a new repository under the authenticated user. PRIVATE is sent
    * unconditionally — this API surface deliberately cannot create public
    * repositories; visibility changes stay a manual web action.

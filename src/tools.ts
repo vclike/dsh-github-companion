@@ -145,6 +145,14 @@ export const GITHUB_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'github_create_pull_request',
   'github_create_release',
   'github_sync_fork',
+  // v1.2.0 — lifecycle + destructive surface. `github_graphql` is classified
+  // as a write tool because a GraphQL document can carry a mutation; the gate
+  // must inspect it even when the caller only reads.
+  'github_merge_pull_request',
+  'github_close_pull_request',
+  'github_create_pull_request_review',
+  'github_delete_file',
+  'github_graphql',
 ])
 
 /** Plain-language (Chinese-first) action labels shown in approval prompts. */
@@ -159,6 +167,11 @@ export const GITHUB_WRITE_TOOL_LABELS: Readonly<Record<string, string>> = {
   github_create_pull_request: '发起 Pull Request',
   github_create_release: '发布版本 Release',
   github_sync_fork: '从上游同步 fork（仅快进）',
+  github_merge_pull_request: '合并 Pull Request（不可撤销）',
+  github_close_pull_request: '关闭／重开 Pull Request',
+  github_create_pull_request_review: '提交 PR 评审（批准／要求修改／评论）',
+  github_delete_file: '删除仓库中的单个文件（不可撤销）',
+  github_graphql: '执行 GraphQL 查询（可能含 mutation）',
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,6 +1126,298 @@ function createPullRequestTool(api: GithubApi): ToolDefinition {
 // registration
 // ---------------------------------------------------------------------------
 
+/** Canonical branch row (name + head commit). */
+function shapeBranch(data: unknown): Value {
+  const d = data as { name?: string; commit?: { sha?: string }; protected?: boolean }
+  return { name: str(d.name), head_sha: str(d.commit?.sha), protected: d.protected === true }
+}
+
+/** Canonical single-commit detail (message / author / stats / changed files). */
+function shapeCommitDetail(data: unknown): Value {
+  const d = data as {
+    sha?: string
+    html_url?: string
+    commit?: { message?: string; author?: { name?: string; date?: string } }
+    author?: { login?: string } | null
+    stats?: { additions?: number; deletions?: number; total?: number }
+    files?: Array<{ filename?: string; status?: string; additions?: number; deletions?: number }>
+  }
+  const files = Array.isArray(d.files) ? d.files : []
+  return {
+    sha: str(d.sha),
+    message: str(d.commit?.message),
+    author_login: d.author?.login ?? null,
+    author_name: d.commit?.author?.name ?? null,
+    date: d.commit?.author?.date ?? null,
+    additions: num(d.stats?.additions),
+    deletions: num(d.stats?.deletions),
+    changed_files: files.length === 0 ? null : files.length,
+    files: files.slice(0, 100).map(file => ({
+      filename: str(file.filename),
+      status: str(file.status),
+      additions: num(file.additions),
+      deletions: num(file.deletions),
+    })),
+    html_url: str(d.html_url),
+  }
+}
+
+function listBranchesTool(api: GithubApi, config: GithubToolsConfig): ToolDefinition {
+  return defineTool({
+    name: 'github_list_branches',
+    description: 'List a repository\'s branches with their head commit SHA. Pair with github_create_branch / github_push_files.',
+    parameters: {
+      owner: { type: 'string', required: true, description: 'Repository owner' },
+      repo: { type: 'string', required: true, description: 'Repository name' },
+      per_page: { type: 'number', description: `1-${config.maxPerPage}, default ${Math.min(config.maxPerPage, 30)}` },
+      page: { type: 'number', description: 'Page number; results carry has_more/next_page' },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const response = await api.listBranches(
+        String(args.owner),
+        String(args.repo),
+        { perPage: num(args.per_page) ?? undefined, page: num(args.page) ?? undefined },
+        exec.signal,
+      )
+      if (!response.ok) return failure(response.status, response.data)
+      const branches = Array.isArray(response.data) ? response.data : []
+      return { ok: true, count: branches.length, branches: branches.map(shapeBranch), ...paginationFields(response) }
+    },
+  })
+}
+
+function getCommitTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_get_commit',
+    description:
+      'Get ONE commit by SHA, branch, or tag: message, author, line stats and the changed files. Use github_list_commits to find the SHA first.',
+    parameters: {
+      owner: { type: 'string', required: true, description: 'Repository owner' },
+      repo: { type: 'string', required: true, description: 'Repository name' },
+      ref: { type: 'string', required: true, description: 'Commit SHA, branch name, or tag' },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const response = await api.getCommit(String(args.owner), String(args.repo), String(args.ref), exec.signal)
+      if (!response.ok) return failure(response.status, response.data)
+      return { ok: true, ...shapeCommitDetail(response.data) }
+    },
+  })
+}
+
+function getRateLimitTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_get_rate_limit',
+    description:
+      'Remaining GitHub API request budget right now, per resource family (core / search / graphql / integration_manifest) with reset timestamps. Costs no quota. Call it when requests start failing 403/429 to learn how long to wait instead of guessing.',
+    parameters: {},
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(_args, exec): Promise<Value> {
+      const response = await api.getRateLimit(exec.signal)
+      if (!response.ok) return failure(response.status, response.data)
+      const data = response.data as {
+        resources?: Record<string, { limit?: number; remaining?: number; used?: number; reset?: number }>
+      }
+      const resources = data.resources ?? {}
+      const projected: Record<string, JsonValue> = {}
+      for (const [name, entry] of Object.entries(resources)) {
+        projected[name] = {
+          limit: num(entry.limit),
+          remaining: num(entry.remaining),
+          used: num(entry.used),
+          reset_epoch: num(entry.reset),
+          reset_iso: typeof entry.reset === 'number' ? new Date(entry.reset * 1000).toISOString() : null,
+        }
+      }
+      return { ok: true, resources: projected }
+    },
+  })
+}
+
+function mergePullRequestTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_merge_pull_request',
+    description:
+      'Merge a pull request. Returns merged: true on success; 405 means GitHub considers it not mergeable (conflicts / failing required checks), 409 means the head branch is behind base. Irreversible — requires the destructive switch.',
+    parameters: {
+      owner: { type: 'string', required: true, description: 'Repository owner' },
+      repo: { type: 'string', required: true, description: 'Repository name' },
+      pull_number: { type: 'integer', required: true, description: 'Pull request number' },
+      merge_method: {
+        type: 'string',
+        enum: ['merge', 'squash', 'rebase'],
+        description: 'Merge strategy; defaults to merge',
+      },
+      commit_title: { type: 'string', description: 'Title for the merge commit' },
+      commit_message: { type: 'string', description: 'Extra detail for the merge commit message' },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const method = args.merge_method as 'merge' | 'squash' | 'rebase' | undefined
+      const response = await api.mergePullRequest(
+        String(args.owner),
+        String(args.repo),
+        Number(args.pull_number),
+        { merge_method: method, commit_title: args.commit_title, commit_message: args.commit_message },
+        exec.signal,
+      )
+      if (!response.ok) return failure(response.status, response.data)
+      const d = response.data as { merged?: boolean; message?: string; sha?: string }
+      return { ok: true, merged: d.merged === true, merge_sha: str(d.sha), message: str(d.message) }
+    },
+  })
+}
+
+function closePullRequestTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_close_pull_request',
+    description:
+      'Close a pull request WITHOUT merging (state=closed), or reopen it with reopen: true. Commenting on a PR uses github_add_issue_comment (PRs share the issues comment endpoint).',
+    parameters: {
+      owner: { type: 'string', required: true, description: 'Repository owner' },
+      repo: { type: 'string', required: true, description: 'Repository name' },
+      pull_number: { type: 'integer', required: true, description: 'Pull request number' },
+      reopen: { type: 'boolean', description: 'Reopen instead of closing (default false)' },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const state = args.reopen === true ? 'open' : 'closed'
+      const response = await api.updatePullRequest(
+        String(args.owner),
+        String(args.repo),
+        Number(args.pull_number),
+        { state },
+        exec.signal,
+      )
+      if (!response.ok) return failure(response.status, response.data)
+      return { ok: true, state: str((response.data as { state?: string }).state) ?? state }
+    },
+  })
+}
+
+function createPullRequestReviewTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_create_pull_request_review',
+    description:
+      'Submit a review on a pull request: APPROVE, REQUEST_CHANGES, or COMMENT (a review-level comment). GitHub answers 422 when it refuses — e.g. approving your own PR, or a COMMENT review without body. Line comments are not supported here (use the body).',
+    parameters: {
+      owner: { type: 'string', required: true, description: 'Repository owner' },
+      repo: { type: 'string', required: true, description: 'Repository name' },
+      pull_number: { type: 'integer', required: true, description: 'Pull request number' },
+      event: {
+        type: 'string',
+        enum: ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'],
+        description: 'Review verdict; defaults to COMMENT',
+      },
+      body: { type: 'string', description: 'Review body (Markdown); required for REQUEST_CHANGES and COMMENT' },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const event = (args.event as 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' | undefined) ?? 'COMMENT'
+      if (event !== 'APPROVE' && !args.body) {
+        return { ok: false, status: 400, message: `A body is required for event ${event}.` }
+      }
+      const response = await api.createPullRequestReview(
+        String(args.owner),
+        String(args.repo),
+        Number(args.pull_number),
+        { body: args.body, event },
+        exec.signal,
+      )
+      if (!response.ok) return failure(response.status, response.data)
+      const d = response.data as { id?: number; state?: string; html_url?: string }
+      return { ok: true, review_id: num(d.id), state: str(d.state), html_url: str(d.html_url) }
+    },
+  })
+}
+
+function deleteFileTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_delete_file',
+    description:
+      'Delete ONE repository file with a commit. Pass the file blob SHA (read it first with github_get_file_contents) when the branch is not the default one. Irreversible through the API — only a new commit restores the file. Requires the destructive switch.',
+    parameters: {
+      owner: { type: 'string', required: true, description: 'Repository owner' },
+      repo: { type: 'string', required: true, description: 'Repository name' },
+      path: { type: 'string', required: true, description: 'File path in the repository' },
+      message: { type: 'string', required: true, description: 'Commit message' },
+      branch: { type: 'string', description: 'Target branch; defaults to the default branch' },
+      sha: { type: 'string', description: 'Blob SHA of the file being deleted (required on non-default branches)' },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const response = await api.deleteFile(
+        String(args.owner),
+        String(args.repo),
+        String(args.path),
+        { message: String(args.message), branch: args.branch, sha: args.sha },
+        exec.signal,
+      )
+      if (!response.ok) return failure(response.status, response.data)
+      const d = response.data as { commit?: { sha?: string; html_url?: string } }
+      return {
+        ok: true,
+        path: String(args.path),
+        commit_sha: str(d.commit?.sha),
+        commit_url: str(d.commit?.html_url),
+      }
+    },
+  })
+}
+
+function graphqlTool(api: GithubApi): ToolDefinition {
+  return defineTool({
+    name: 'github_graphql',
+    description:
+      'Run a raw GitHub GraphQL (v4) query for fields the REST tools cannot reach (discussions, project items, contribution graphs). The document is sent verbatim: a `mutation` is possible with a token, so this tool is classified as a write tool and always passes the permission gate. Prefer the typed github_* REST tools whenever they cover the need.',
+    parameters: {
+      query: { type: 'string', required: true, description: 'GraphQL document (query { ... } or mutation { ... })' },
+      variables: {
+        type: 'string',
+        description: 'Optional JSON object string of GraphQL variables, e.g. {"owner":"vclike"}',
+      },
+    },
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: TEXT_RENDER },
+    async execute(args, exec): Promise<Value> {
+      const document = String(args.query ?? '')
+      if (!document.trim()) return { ok: false, status: 400, message: 'query must not be empty.' }
+      let variables: Record<string, unknown> | undefined
+      if (typeof args.variables === 'string' && args.variables.trim()) {
+        try {
+          const parsed: unknown = JSON.parse(args.variables)
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, status: 400, message: 'variables must be a JSON object string.' }
+          }
+          variables = parsed as Record<string, unknown>
+        } catch {
+          return { ok: false, status: 400, message: 'variables is not valid JSON.' }
+        }
+      }
+      const response = await api.graphql(document, variables, exec.signal)
+      if (!response.ok) {
+        const data = response.data as { message?: string; errors?: unknown }
+        return {
+          ok: false,
+          status: response.status,
+          message: typeof data.message === 'string' ? data.message : `GitHub GraphQL returned ${response.status}`,
+          ...(Array.isArray(data.errors) ? { errors: data.errors as unknown as JsonValue } : {}),
+        }
+      }
+      const data = response.data as { data?: unknown; errors?: unknown }
+      if (Array.isArray(data.errors) && data.errors.length > 0) {
+        return {
+          ok: false,
+          status: 200,
+          message: 'GraphQL returned errors (HTTP 200)',
+          errors: data.errors as unknown as JsonValue,
+        }
+      }
+      return { ok: true, data: (data.data ?? data) as JsonValue }
+    },
+  })
+}
+
 function clampPerPage(value: number | undefined, config: GithubToolsConfig): number {
   if (value === undefined || !Number.isFinite(value)) return Math.min(10, config.maxPerPage)
   return Math.max(1, Math.min(Math.floor(value), config.maxPerPage))
@@ -1536,6 +1841,12 @@ export function buildGithubTools(
     enableGitDataTools: boolean
     enableRepoCreation?: boolean
     enableCloneTools?: boolean
+    /** Read-only pull-request tools; independent of every write switch. */
+    enablePullRequestReads?: boolean
+    /** Merge PR / close PR / delete file. */
+    enableDestructiveTools?: boolean
+    /** Raw GraphQL (write-shaped: can express mutations). */
+    enableGraphql?: boolean
     /** User-layer override for the workspace convention (wins over config). */
     workspaceRoot?: string
     /** User-layer Actions-cost-guard switch (wins over config). */
@@ -1577,21 +1888,35 @@ export function buildGithubTools(
     getListContributorsTool(api, config),
     getListTagsTool(api, config),
     getCommitActivityTool(api, config),
+    // v1.2.0 read-only additions — repository shape and quota awareness.
+    listBranchesTool(api, config),
+    getCommitTool(api),
+    getRateLimitTool(api),
   ]
+  // Read-only PR tools no longer ride on a write switch: reading a pull
+  // request must never require granting branch/commit/PR write capability.
+  if (section.enablePullRequestReads ?? config.enablePullRequestReads ?? true) {
+    tools.push(listPullRequestsTool(api, config), getPullRequestTool(api))
+  }
   if (section.enableIssueWrites) {
     tools.push(createIssueTool(api), updateIssueTool(api), addIssueCommentTool(api))
   }
   if (section.enableRepoCreation) {
     tools.push(createRepositoryTool(api))
   }
+  if (section.enableGraphql ?? config.enableGraphql ?? false) {
+    tools.push(graphqlTool(api))
+  }
+  if (section.enableDestructiveTools ?? config.enableDestructiveTools ?? false) {
+    tools.push(mergePullRequestTool(api), closePullRequestTool(api), deleteFileTool(api))
+  }
   if (section.enableGitDataTools) {
     tools.push(
-      listPullRequestsTool(api, config),
-      getPullRequestTool(api),
       createBranchTool(api),
       createOrUpdateFileTool(api),
       pushFilesTool(api, checkInProgress),
       createPullRequestTool(api),
+      createPullRequestReviewTool(api),
       createReleaseTool(api, checkInProgress, tagCooldown),
       syncForkTool(api),
     )

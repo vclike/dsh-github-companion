@@ -1,6 +1,6 @@
 # dsh-github-companion
 
-DeepSeek Harness 上**完整**的 GitHub 集成包：**33 个原生 agent 工具** + **进程内权限门** + **按需加载的用法技能** + **独立安装的成本纪律 companion skill**——一次装齐。**完全不依赖 `gh` CLI**。
+DeepSeek Harness 上**完整**的 GitHub 集成包：**41 个原生 agent 工具** + **进程内权限门** + **按需加载的用法技能** + **独立安装的成本纪律 companion skill**——一次装齐。**完全不依赖 `gh` CLI**。
 
 [English](README.md) | 中文
 
@@ -11,7 +11,7 @@ DeepSeek Harness 上**完整**的 GitHub 集成包：**33 个原生 agent 工具
 
 | 挂载点 | 作用 |
 |---|---|
-| `github-companion` | 在 `ctx.tools` 上注册 33 个 `github_*` 工具。读/发现恒开；写/克隆/建仓按开关启用。 |
+| `github-companion` | 在 `ctx.tools` 上注册 41 个 `github_*` 工具。读/发现恒开；PR 只读独立开关；写/破坏性/GraphQL/克隆/建仓按开关注册。 |
 | `github-companion-gate` | 宿主 `tools/pre-execute` 权限缝的工作示例。三种模式、三种动作、完全权限下 fail-open。 |
 | `github-companion-usage` | 把仓库根的 `SKILL.md`（能力地图、结果约定、工作流配方、故障速查）作为一个按需 agent skill 加载。 |
 
@@ -47,7 +47,7 @@ DeepSeek Harness 上**完整**的 GitHub 集成包：**33 个原生 agent 工具
 | 沙箱/Windows | 纯 JS，确定性强 | `gh.exe` 不一定在 headless / 沙箱里 |
 | 可测性 | `fetchImpl` mock | subprocess 黑盒 |
 | 排错 | 与 `curl -H "Authorization: Bearer …"` 同代码路径 | 要翻译 gh 输出格式 |
-| GraphQL | 原生（`github_graphql` 走 REST 不到的字段） | `gh api graphql` 能做但要 shell 转义 |
+| GraphQL | 原生（`github_graphql` 走 REST 不到的字段；因可携带 mutation，默认关且按写工具审批） | `gh api graphql` 能做但要 shell 转义 |
 
 如果未来真有部署需要 `gh`（例如 GHES 防火墙只放 SSH 不放 REST），加一个 `useGhCli` 兜底开关即可，默认仍然走 REST。
 
@@ -69,13 +69,19 @@ dsh plugin add dsh-github-companion        # 装完重启 DSH
 | `dsh-github-companion/gate` | `github-companion-gate` | 针对 `github_*` 工具的 `tools/pre-execute` 权限门示例 |
 | `dsh-github-companion/skill` | `github-companion-usage` | 注册 `dsh-github-companion` 按需技能 |
 
-### 工具清单（共 33 个，按开关注册）
+### 工具清单（共 41 个，按开关注册）
 
-**只读/发现** — 恒开：`github_get_me`、`github_get_repository`、`github_get_file_contents`、`github_list_commits`、`github_search_repositories`、`github_search_code`、`github_search_issues`、`github_list_issues`、`github_get_issue`、`github_list_releases`、`github_latest_release`、`github_list_starred`、`github_list_forks`、`github_list_watched`、`github_list_notifications`、`github_get_file_tree`（一次调用递归列出整棵目录树）、`github_list_my_repositories`（唯一包含你自己私有仓的清单工具）、`github_list_languages`、`github_list_contributors`、`github_list_tags`、`github_get_commit_activity`（近一年周度活跃度，含统计冷缓存处理）
+**只读/发现** — 恒开：`github_get_me`、`github_get_repository`、`github_get_file_contents`、`github_list_commits`、`github_get_commit`（单条提交详情：作者/增删行/改动文件）、`github_list_branches`（分支 + 头提交 SHA）、`github_search_repositories`、`github_search_code`、`github_search_issues`、`github_list_issues`、`github_get_issue`、`github_list_releases`、`github_latest_release`、`github_list_starred`、`github_list_forks`、`github_list_watched`、`github_list_notifications`、`github_get_file_tree`（一次调用递归列出整棵目录树）、`github_list_my_repositories`（唯一包含你自己私有仓的清单工具）、`github_list_languages`、`github_list_contributors`、`github_list_tags`、`github_get_commit_activity`（近一年周度活跃度，含统计冷缓存处理）、`github_get_rate_limit`（核心/搜索/GraphQL 余量与重置时间，不消耗配额）
 
-**Issue 写操作** — 可开关（`enableIssueWrites`，默认开）：`github_create_issue`、`github_update_issue`、`github_add_issue_comment`
+**PR 只读** — 可开关（`enablePullRequestReads`，默认**开**，与写开关完全独立）：`github_list_pull_requests`、`github_get_pull_request` —— 读 PR 不再需要打开任何写能力。
 
-**Git 数据写操作** — 可开关（`enableGitDataTools`，默认**关**）：`github_list_pull_requests`、`github_get_pull_request`、`github_create_branch`、`github_create_or_update_file`、`github_push_files`、`github_create_pull_request`、`github_create_release`、`github_sync_fork`
+**Issue 写操作** — 可开关（`enableIssueWrites`，默认开）：`github_create_issue`、`github_update_issue`、`github_add_issue_comment`（对 PR 评论同样走这个工具）。
+
+**Git 数据写操作** — 可开关（`enableGitDataTools`，默认**关**）：`github_create_branch`、`github_create_or_update_file`、`github_push_files`、`github_create_pull_request`、`github_create_pull_request_review`（APPROVE / REQUEST_CHANGES / COMMENT）、`github_create_release`、`github_sync_fork`
+
+**破坏性操作** — 可开关（`enableDestructiveTools`，默认**关**）：`github_merge_pull_request`（合并，可 squash/rebase）、`github_close_pull_request`（关闭／重开）、`github_delete_file`（删单文件，不可撤销）。三条都进 `GITHUB_WRITE_TOOLS`，权限门必拦。
+
+**GraphQL** — 可开关（`enableGraphql`，默认**关**）：`github_graphql` —— 直发 v4 查询，取 REST 到不了的字段（discussions、projects）。因为它能写 mutation，**按写工具分类**并始终经过权限门。
 
 **仓库自动创建** — 可开关（`enableRepoCreation`，默认**关**）：`github_create_repository` —— 一律创建**私有**仓库（工具不提供公开选项，公开请到网页手动操作）；需令牌的 Administration (rw) 权限。
 
@@ -134,7 +140,7 @@ token 永不进入子进程环境或日志——唯一的、可开关的例外�
 
 两个条目的设置即 entry config（v1.1.0 起 / DSH 0.1.7：由导出的 Config schema 投影进设置界面；0.1.5 上为同名 settings 命名空间，字段一致）：
 
-- `github-tools`：`enableIssueWrites`、`enableGitDataTools`、`enableRepoCreation`、`enableCloneTools`、`workspaceRoot`（**默认克隆目录**——克隆落点优先级：当前会话的工作区 → 此目录 → 询问；目录不存在时自动创建。agent 通过 `github_get_me` 读取该路径与状态）、`proxyUrl`（访问 api.github.com 的可选 HTTP(S) 代理 ——Node 的 fetch 不读系统代理，需要时在此显式填写）、`token`（内联 PAT，`role('secret')`）、**Actions 成本防护**开关 `actionsGuardEnabled` + `actionsGuardTagCooldownMinutes` （见下文 [Actions 成本防护](#actions-成本防护)）
+- `github-tools`：`enableIssueWrites`、`enableGitDataTools`、`enablePullRequestReads`（PR 只读，**默认开**，与写开关解耦）、`enableDestructiveTools`（合并/关闭 PR、删文件，**默认关**）、`enableGraphql`（**默认关**）、`enableRepoCreation`、`enableCloneTools`、`workspaceRoot`（**默认克隆目录**——克隆落点优先级：当前会话的工作区 → 此目录 → 询问；目录不存在时自动创建。agent 通过 `github_get_me` 读取该路径与状态）、`proxyUrl`（访问 api.github.com 的可选 HTTP(S) 代理 ——Node 的 fetch 不读系统代理，需要时在此显式填写）、`token`（内联 PAT，`role('secret')`）、**Actions 成本防护**开关 `actionsGuardEnabled` + `actionsGuardTagCooldownMinutes` （见下文 [Actions 成本防护](#actions-成本防护)）
 - `github-permission-gate`（0.1.7 entry id；0.1.5 命名空间为 `github-gate`）：`mode`（`off|writes|all`）、`action`（`ask|deny`）、`excludeTools`（设置卡片以胶囊形式增删，附常用只读工具建议）
 
 默认值来自导出的 Config schema。0.1.7 上修改触发 entry 重载后生效；0.1.5 上经 settings watch 实时生效。
@@ -219,6 +225,9 @@ github-tools:
         maxFileBytes: 262144
         enableIssueWrites: true
         enableGitDataTools: false
+        enablePullRequestReads: true
+        enableDestructiveTools: false
+        enableGraphql: false
         enableRepoCreation: false
         enableCloneTools: false
         actionsGuardEnabled: true
@@ -256,7 +265,7 @@ node scripts/verify-load.mjs
 四层，由快到全（不涉及任何付费服务——这里排的只是耗时和搭建成本）：
 
 ```bash
-# L1 — 离线：类型 + 83 个单测（client/tools/gate，mock fetch）
+# L1 — 离线：类型 + 100 个单测（client/tools/gate，mock fetch）
 npm run typecheck && npm test
 
 # L2 — 包能被 profile 的 link 布局加载

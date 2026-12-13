@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.2.0 (2026-12-14)
+
+### Added
+
+- **PR lifecycle: the plugin can now finish what it starts.** Eight new tools
+  take the surface from 33 to 41:
+  - `github_merge_pull_request` (`merge` / `squash` / `rebase`, with optional
+    commit title/message) — 405 and 409 stay domain failures, not exceptions;
+  - `github_close_pull_request` (close, or reopen with `reopen: true`);
+  - `github_create_pull_request_review` (`APPROVE` / `REQUEST_CHANGES` /
+    `COMMENT`; a non-approval without `body` is rejected locally, before any
+    request is spent);
+  - `github_delete_file` — the write side of the Contents API finally has a
+    matching delete, still requiring the blob SHA on non-default branches;
+  - `github_list_branches` and `github_get_commit` — "create a branch" and
+    "list commits" existed without their mirrors;
+  - `github_get_rate_limit` — per-family remaining budget + reset timestamps,
+    costs no quota, so an agent can stop guessing when a 403 arrives;
+  - `github_graphql` — raw v4 documents for fields REST cannot reach.
+- Three new switches: `enablePullRequestReads` (default **on**),
+  `enableDestructiveTools` (default **off**), `enableGraphql`
+  (**off**). `github_graphql` is classified as a **write** tool because a
+  document can carry a mutation, so the permission gate always inspects it.
+
+### Changed
+
+- **Reading a pull request no longer requires write capability.**
+  `github_list_pull_requests` / `github_get_pull_request` used to ride on
+  `enableGitDataTools` (default off): asking to read a PR silently granted
+  branch/commit/PR write tools or made the read impossible. They now register
+  from their own read switch.
+- README (both languages) and the bundled usage skill describe the 41-tool
+  surface, the new switches and the merge-request failure codes.
+- `peerDependencies` now also accepts DSH `0.3.0-rc.1` (it already was in
+  `engines.dsh`; the two ranges disagreed).
+
+### Tests
+
+- 100 vitest cases (was 85). New coverage: registration split invariants,
+  merge/close/review payloads, destructive delete, GraphQL envelope + errors,
+  rate-limit projection.
+
 ## 1.1.1 (2026-10-04)
 
 ### Fixes

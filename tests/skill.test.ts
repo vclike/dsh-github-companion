@@ -38,6 +38,10 @@ describe('skill entry (merged dsh-github-guide, v0.9.0; renamed v1.0.0)', () => 
     expect(skill.description).toContain('github')
     expect(skill.content.length).toBeGreaterThan(1000) // real SKILL.md body, frontmatter stripped
     expect(skill.content).not.toMatch(/^---/) // frontmatter must not leak into the body
+    // The frontmatter actually parsed: a BOM/CRLF checkout used to leave
+    // `description` undefined and leak the block into the body unnoticed.
+    expect(skill.description).toContain('dsh-github-companion')
+    expect(skill.content).toContain('# 使用 dsh-github-companion')
     expect(skill.resourceBase).toMatchObject({ kind: 'directory' })
   })
 })

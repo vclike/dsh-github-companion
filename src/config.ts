@@ -26,6 +26,25 @@ export interface GithubToolsConfig {
   /** Composition default for the settings-UI clone-tool switch (user layer can override). */
   enableCloneTools: boolean
   /**
+   * Register the READ-ONLY pull-request tools (list / get). They used to ride
+   * on `enableGitDataTools`, which meant reading a PR required granting every
+   * write capability — a read switch should never force a write grant.
+   * Optional in the type (hand-written composition objects may omit it); the
+   * Schema below always materialises a default.
+   */
+  enablePullRequestReads?: boolean
+  /**
+   * Register destructive tools: merge a PR, close a PR, delete a file.
+   * Off by default — these cannot be undone through the API.
+   */
+  enableDestructiveTools?: boolean
+  /**
+   * Register `github_graphql`. GraphQL can express mutations, so this is an
+   * opt-in write-shaped surface: the tool is classified as a write tool and
+   * the permission gate inspects every call. Off by default.
+   */
+  enableGraphql?: boolean
+  /**
    * Force a TLS backend for the local git subprocess ('' = git default).
    * Windows schannel failures are auto-retried over openssl when unset.
    */
@@ -83,6 +102,9 @@ export const GithubToolsConfigSchema = Schema.object({
   enableGitDataTools: Schema.boolean().default(false).volatile().description('Default for the settings-UI git-data-write switch'),
   enableRepoCreation: Schema.boolean().default(false).volatile().description('Default for the settings-UI private-repo-creation switch'),
   enableCloneTools: Schema.boolean().default(false).volatile().description('Default for the settings-UI local-clone switch (token bridges to ONE git subprocess via env header)'),
+  enablePullRequestReads: Schema.boolean().default(true).volatile().description('Register the read-only pull-request tools (list/get) without granting any write capability'),
+  enableDestructiveTools: Schema.boolean().default(false).volatile().description('Register destructive tools: merge PR, close PR, delete file (irreversible via API)'),
+  enableGraphql: Schema.boolean().default(false).volatile().description('Register github_graphql (can express mutations → classified as a write tool, always gated)'),
   gitSslBackend: Schema.string().default('').description("TLS backend for the git subprocess: '' = git default, or 'openssl'/'schannel'"),
   gitTimeoutMs: Schema.number().default(300_000).min(5_000).max(1_800_000).description('Timeout for one git clone subprocess in ms'),
   workspaceRoot: Schema.string().default('').volatile().description('Local root directory for cloned/checked-out repositories (empty = no convention)'),
@@ -105,6 +127,12 @@ export interface GithubToolsSection {
   enableRepoCreation: boolean
   /** Register github_clone_repository (token bridges to ONE local git subprocess). */
   enableCloneTools: boolean
+  /** Register the read-only pull-request tools (list/get) without any write grant. */
+  enablePullRequestReads: boolean
+  /** Register destructive tools (merge PR, close PR, delete file). */
+  enableDestructiveTools: boolean
+  /** Register github_graphql (write-shaped: mutations, always gated). */
+  enableGraphql: boolean
   /** Local root directory for cloned/checked-out repositories (empty = unset). */
   workspaceRoot: string
   /** Optional HTTP(S) proxy for GitHub API traffic (empty = direct). */
@@ -131,6 +159,9 @@ export const GithubToolsSectionSchema: Schema<GithubToolsSection> = Schema.objec
   enableGitDataTools: Schema.boolean().default(false).description('Allow branch/commit/PR write tools'),
   enableRepoCreation: Schema.boolean().default(false).description('Allow creating new PRIVATE repositories (never public)'),
   enableCloneTools: Schema.boolean().default(false).description('Register github_clone_repository (local clone with token bridged to ONE git subprocess)'),
+  enablePullRequestReads: Schema.boolean().default(true).description('Register the read-only pull-request tools (list/get) without any write grant'),
+  enableDestructiveTools: Schema.boolean().default(false).description('Register destructive tools: merge PR, close PR, delete file'),
+  enableGraphql: Schema.boolean().default(false).description('Register github_graphql (can express mutations → always gated as a write tool)'),
   workspaceRoot: Schema.string().default('').description('Local root directory for cloned/checked-out repositories'),
   proxyUrl: Schema.string().default('').description('Optional HTTP(S) proxy for GitHub API traffic'),
   actionsGuardEnabled: Schema.boolean().default(true).description('Refuse push_files / create_release while Actions runs are in progress, and rate-limit repeated tag creation'),
