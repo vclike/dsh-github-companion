@@ -622,7 +622,31 @@ function searchRepositoriesTool(api: GithubApi, config: GithubToolsConfig): Tool
       const response = await api.searchRepositories(args.query, perPage, exec.signal)
       if (!response.ok) return failure(response.status, response.data)
       const d = response.data as { total_count?: number; items?: unknown[] }
-      return { ok: true, total_count: d.total_count ?? null, items: (d.items ?? []).map(shapeRepo) }
+      const total = d.total_count ?? null
+      const items = (d.items ?? []).map(shapeRepo)
+      if (total === 0) {
+        // v1.2.0: zero results are the single most expensive dead end in this
+        // surface (repository search is pure AND — stacked words always return
+        // nothing). Return the relaxation ladder inline instead of leaving the
+        // caller to guess or to go read a reference document. Costs nothing
+        // until a query actually misses.
+        return {
+          ok: true,
+          total_count: 0,
+          items,
+          hint: {
+            reason: 'GitHub repository search is pure AND: every extra term narrows the pool, so over-specified queries return 0.',
+            relax_steps: [
+              'Drop every qualifier (stars:/pushed:/archived:/fork:/language:).',
+              'Cut free text down to 1-2 words.',
+              'Replace inventing words with a real topic slug: run one broad search (1-2 core words + sort:stars), copy 5-8 topics from the results, then search topic:<slug>.',
+              'Switch structure: topic:<slug> ↔ in:name,description.',
+            ],
+            note: 'Each step at most once. Report which step produced results — "no results" is only honest with the relaxation depth.',
+          },
+        }
+      }
+      return { ok: true, total_count: total, items }
     },
   })
 }

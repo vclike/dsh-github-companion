@@ -253,6 +253,29 @@ describe('destructive file delete', () => {
   })
 })
 
+describe('zero-result relief on repository search', () => {
+  it('carries the relaxation ladder when total_count is 0', async () => {
+    const { api } = makeApi({ '/search/repositories': { total_count: 0, items: [] } })
+    const result = await tool(build(api), 'github_search_repositories').execute(
+      { query: 'agent skill framework topic:claude-skills stars:>500 archived:false' },
+      EXEC,
+    )
+    expect(result).toMatchObject({ ok: true, total_count: 0, items: [] })
+    const hint = (result as { hint: { reason: string; relax_steps: string[] } }).hint
+    expect(hint.relax_steps).toHaveLength(4)
+    expect(hint.reason).toContain('pure AND')
+  })
+
+  it('stays quiet when the query matches', async () => {
+    const { api } = makeApi({
+      '/search/repositories': { total_count: 1, items: [{ full_name: 'o/r', stargazers_count: 5 }] },
+    })
+    const result = await tool(build(api), 'github_search_repositories').execute({ query: 'dsh plugin' }, EXEC)
+    expect(result).toMatchObject({ ok: true, total_count: 1 })
+    expect(result).not.toHaveProperty('hint')
+  })
+})
+
 describe('graphql tool', () => {
   it('passes variables through and unwraps the data envelope', async () => {
     const { api, calls } = makeApi({

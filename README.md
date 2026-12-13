@@ -353,7 +353,7 @@ migration.
 ```bash
 npm install
 npm run typecheck   # tsc --noEmit
-npm test            # vitest (100 tests, offline)
+npm test            # vitest (102 tests, offline)
 npm run test:coverage
 npm run build       # emit lib/
 node scripts/verify-load.mjs   # run inside a scratch profile dir after `dsh plugin add`

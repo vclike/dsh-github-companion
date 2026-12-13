@@ -154,6 +154,7 @@ watchlist 来源（按优先级）：用户点名的 `owner/repo` 列表；用�
 | 403 + rate limit | 匿名限额或次级限制 | 先 `github_get_rate_limit` 看余量与重置时间；等 Retry-After 或建议配令牌 |
 | 405 / 409（merge） | 不可合并 / 头分支落后 | 如实回报冲突或必需检查未过，不要重试轰炸 |
 | 422（review） | GitHub 拒绝该评审 | 常见：批准自己的 PR、非 APPROVE 缺 body、无权限 |
+| `search_repositories` 返回 `total_count: 0` 且带 `hint` | 查询过窄——仓库搜索是**纯 AND** | 按 `hint.relax_steps` 逐条放宽（去限定符 → 砍到 1-2 词 → 换真 topic slug → 换结构），每步最多一次，并在结论里写明放宽到第几步 |
 | 404 | 私有仓未授权或不存在 | 核对仓库名；检查令牌 Repository access 范围 |
 | 422 already_exists | 重名 | 复用或改名（见配方 A.4） |
 | 推送报"分支不存在" | 空仓库 | 建仓用 auto_init，或先造初始提交 |

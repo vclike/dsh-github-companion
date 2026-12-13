@@ -23,6 +23,11 @@
   `enableDestructiveTools` (default **off**), `enableGraphql`
   (**off**). `github_graphql` is classified as a **write** tool because a
   document can carry a mutation, so the permission gate always inspects it.
+- **`github_search_repositories` explains its own zero.** Repository search is
+  pure AND, so an over-specified query returns `total_count: 0` and the caller
+  used to be on its own. The result now carries `hint.relax_steps` (drop
+  qualifiers → cut to 1-2 words → use a real topic slug → switch structure) and
+  a reminder to report the relaxation depth. Zero extra tokens on a hit.
 
 ### Changed
 
@@ -38,9 +43,9 @@
 
 ### Tests
 
-- 100 vitest cases (was 85). New coverage: registration split invariants,
+- 102 vitest cases (was 85). New coverage: registration split invariants,
   merge/close/review payloads, destructive delete, GraphQL envelope + errors,
-  rate-limit projection.
+  rate-limit projection, search zero-result relief.
 
 ## 1.1.1 (2026-10-04)
 
