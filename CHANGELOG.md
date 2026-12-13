@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 (2026-12-14)
 
 ### Changed
 
@@ -15,10 +15,10 @@
   the Release step ran unconditionally, so "dry run" still produced a release
   entry.
 
-> One-time manual step: `latest` still points at 1.0.7 because the policy only
-> applies to new tags. Promote the current release with
-> `npm dist-tag add dsh-github-companion@1.2.0 latest`, or let the next stable
-> tag fix it automatically.
+> This is the first release to use the new rule, so it also repairs the
+> `latest` pointer: `npm install dsh-github-companion` jumped from **1.0.7**
+> straight to **1.2.1**, skipping the 1.1.x / 1.2.0 versions that were stranded
+> behind `next`.
 
 ### Removed
 
