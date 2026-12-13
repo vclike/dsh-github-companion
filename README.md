@@ -243,6 +243,10 @@ Then set your token (Settings → GitHub) and (optionally) remove the
 `github-companion-gate` row from your profile's `cordis.patch.yml` if
 you don't want the gate loaded.
 
+> **npm channels**: stable versions publish to `latest`, prereleases (`-rc…`)
+> to `next`. Pin the prerelease channel with
+> `dsh plugin add dsh-github-companion@next`.
+
 ## Actions cost guard
 
 Private-repo Actions minutes are consumed by push-triggered workflow runs
@@ -302,8 +306,8 @@ plugin upgrades):
 It complements the plugin-exported `github-companion-usage` skill (tool
 map & recipes) with what the plugin cannot enforce: cost discipline
 (one push per round, no `push && push --tags`, CI-green-before-tag),
-release chains (`publish-self` → `create-tag` → auto-release), an
-incident playbook (npm ci infinite peer loop, budget lockouts, hung-run
+release flows (`git push` → CI green → tag push → auto-release + npm),
+an incident playbook (npm ci infinite peer loop, budget lockouts, hung-run
 cancellation), and the CI hardening template.
 
 ## Configuration (cordis.yml insert row)

@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **npm publish channel is now decided by the version.** `release.yml` used to
+  hard-code `npm publish --tag next`, so every release — including stable ones —
+  landed in the prerelease channel. By v1.2.0 the registry's `latest` still
+  pointed at **1.0.7** (2026-09-11) while 1.1.0 / 1.1.1 / 1.2.0 sat behind
+  `next`. A `Resolve npm dist-tag` step now sends stable versions to `latest`
+  and `-rc*` versions to `next`, and **fails the job when the pushed tag does
+  not match `package.json`** instead of publishing a mismatched version.
+- A `workflow_dispatch` dry-run no longer creates a GitHub Release — previously
+  the Release step ran unconditionally, so "dry run" still produced a release
+  entry.
+
+> One-time manual step: `latest` still points at 1.0.7 because the policy only
+> applies to new tags. Promote the current release with
+> `npm dist-tag add dsh-github-companion@1.2.0 latest`, or let the next stable
+> tag fix it automatically.
+
+### Removed
+
+- **`scripts/create-tag.mjs` and `scripts/publish-self.mjs` deleted.** Both
+  imported `./lib/fake-ctx.mjs`, a file that does not exist — they could only
+  ever fail with `MODULE_NOT_FOUND`. `create-tag.mjs` also still named the
+  repository `dsh-plugin-github` and read its token from the retired
+  `~/.dsh/settings.yaml`. `git push` + `git tag` + `release.yml` already own
+  this flow, so the scripts were a second, broken owner.
+- Docs that pointed at them (`CONTRIBUTING.md`, the bundled companion skill's
+  `release-flows.md` / `cost-discipline.md`, both READMEs) now describe the
+  tag-driven flow. `CONTRIBUTING.md` also drops the retired repository name.
+
 ## 1.2.0 (2026-12-14)
 
 ### Added

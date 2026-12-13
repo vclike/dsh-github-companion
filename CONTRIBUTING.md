@@ -1,4 +1,4 @@
-# Contributing to dsh-plugin-github
+# Contributing to dsh-github-companion
 
 Thanks for your interest! This plugin follows the DeepSeek Harness (DSH)
 plugin contract — if you are new to it, the `dsh-plugin-guide` skill / knowledge
@@ -8,7 +8,7 @@ base documents the plugin lifecycle, cordis.yml layers, and the tool DSL.
 
 ```bash
 git clone <this repo>
-cd dsh-plugin-github
+cd dsh-github-companion
 npm install
 
 npm run typecheck   # tsc --noEmit (strict)
@@ -16,13 +16,29 @@ npm test            # vitest, offline (mocked fetch)
 npm run build       # emit lib/
 ```
 
-Optional live checks (need a GitHub token in the plugin entry config
-(`token` field), or a `GITHUB_TOKEN` env var):
+Optional live check (needs a GitHub token in the credential store or the
+`GITHUB_TOKEN` env var):
 
 ```bash
 node scripts/smoke-live.mjs     # read-only real-API smoke
-node scripts/publish-self.mjs   # pushes this repo's tracked files to GitHub
 ```
+
+## Releasing
+
+Publishing is **tag-driven** — there is no local release script:
+
+```bash
+npm run typecheck && npm test && npm run build    # local gate first
+git tag -a vX.Y.Z -m "vX.Y.Z — <one-line summary>"
+git push origin vX.Y.Z                            # push THIS tag only
+```
+
+Pushing the tag makes `release.yml` run typecheck + test + build + smoke-load,
+publish to npm — **stable versions to `latest`, `-rc*` versions to `next`** —
+and create the GitHub Release with generated notes. The workflow refuses to
+publish when the tag and `package.json` version disagree.
+
+Never `git push --tags`; never move or re-push an existing tag.
 
 ## Ground rules
 

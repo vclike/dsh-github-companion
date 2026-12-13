@@ -11,9 +11,13 @@
 
 非正式交付**禁止推 tag**——每次 tag 触发 release workflow（~4 分钟）且污染 Release 页面。
 
-## dsh-plugin-github 本仓的两条发版链路
+## 本仓的两条发版链路
 
-**链路 A（日常，推荐）**：本地 commit → `node scripts/publish-self.mjs`（快照推送全部 tracked 文件为单 commit 到远端 main）→ `node scripts/create-tag.mjs vX.Y.Z`（给远端 main 打 tag → release.yml 自动 typecheck/test/build + 建 GitHub Release）。
+**链路 A（日常，推荐）**：本地 commit → `git push origin main`（一次一个 commit）→ CI 绿后 `git tag -a vX.Y.Z -m "..."` → `git push origin vX.Y.Z`（**只推这一个标签**）→ release.yml 自动 typecheck/test/build + smoke + npm publish + 建 GitHub Release。
+
+npm 渠道由版本号决定（release.yml 里 `Resolve npm dist-tag` 步骤）：无后缀的正式版进 `latest`，带 `-rc` 的进 `next`。**tag 与 package.json 版本不一致时工作流直接失败**，不会把错的版本发出去。
+
+> 早先的 `scripts/publish-self.mjs` / `scripts/create-tag.mjs` 已删除——它们依赖一个不存在的 `./lib/fake-ctx.mjs`，且把仓库名写成了旧名。`git push` + `git tag` 是唯一 owner，别再复活第二套。
 
 **链路 B（断路兜底）**：release workflow 不可用时，`github_create_release` 工具直连 API 一步建 tag+Release。注意 v0.8.1 起该工具有同名 tag 冷却（默认 30 分钟）——重发同版本要么等冷却，要么走链路 A 换 tag。
 
@@ -21,10 +25,10 @@
 
 ```
 DELETE /repos/{owner}/{repo}/git/refs/tags/vX.Y.Z   # 先删远端 tag
-node scripts/create-tag.mjs vX.Y.Z                  # 再重建（指向当前 main）
+git tag -f vX.Y.Z && git push --force origin vX.Y.Z # 再重建（指向当前 main）
 ```
 
-重触发会重跑 softprops 并用自动生成 notes **覆盖**既有 Release 正文——发布前先把正文存档（GET /releases/tags/vX.Y.Z），跑完 PATCH 还原。
+这是**唯一**允许改写标签的场景，且必须自己确认没有别人依赖旧 tag。重触发会重跑 softprops 并用自动生成 notes **覆盖**既有 Release 正文——发布前先把正文存档（GET /releases/tags/vX.Y.Z），跑完 PATCH 还原。
 
 ## 版本号纪律
 

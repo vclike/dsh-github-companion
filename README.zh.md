@@ -174,6 +174,9 @@ dsh plugin add <你的检出目录>/dsh-github-companion   # 或 github:owner/re
 
 然后设置 token；不需要权限门时，可从 profile 的 `cordis.patch.yml` 删掉 gate 那一行。
 
+> **npm 渠道**：不带后缀的正式版发布到 `latest`，`-rc` 之类预发布发布到 `next`。
+> 想固定用预发布版就写 `dsh plugin add dsh-github-companion@next`。
+
 一个 bundle 一步装——v0.9.0 起包内自带按需加载的 agent 技能 `github-companion-usage`（能力开关地图、结果约定、令牌权限速查、工作流配方与故障手册），取代原先独立的 `dsh-github-guide` bundle。从旧版迁移：删掉 profile bundle 清单里的 `dsh-github-guide` 行及其 `node_modules` 链接（技能现在由主包以 `dsh-github-companion/skill` 入口提供）——两个挂载并存会把同名技能注册两次。
 
 ### Actions 成本防护
@@ -208,7 +211,7 @@ github-tools:
     └── repo-hardening.md           # 新私有仓 CI 加固模板
 ```
 
-它补充插件导出的 `github-companion-usage` 技能（工具地图与配方）管不到的部分：**成本纪律**（一轮一推、禁 `push && push --tags`、先绿后 tag）、**发版链路**（`publish-self` → `create-tag` → 自动 Release）、**故障手册**（npm ci 无限 peer 循环、预算锁死、卡死 run 取消）与 **CI 加固模板**。SKILL.md 只是路由器——agent 按任务只读需要的分册，上下文最小化。
+它补充插件导出的 `github-companion-usage` 技能（工具地图与配方）管不到的部分：**成本纪律**（一轮一推、禁 `push && push --tags`、先绿后 tag）、**发版链路**（`git push` → CI 绿 → 推 tag → 自动 Release + npm）、**故障手册**（npm ci 无限 peer 循环、预算锁死、卡死 run 取消）与 **CI 加固模板**。SKILL.md 只是路由器——agent 按任务只读需要的分册，上下文最小化。
 
 ## 配置（cordis.yml 插入行）
 

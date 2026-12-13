@@ -57,6 +57,33 @@ jobs:
         # here is much cheaper than a 400 on the npm registry.
         run: node scripts/verify-load.mjs
 
+      - name: Resolve npm dist-tag
+        id: dist_tag
+        # Stable versions publish to `latest`; anything with a prerelease
+        # suffix (`1.1.0-rc1`) publishes to `next` so a plain `npm install`
+        # keeps serving the last stable release.
+        #
+        # Before this policy both publish steps hard-coded `--tag next`, which
+        # pushed every release into the prerelease channel: by v1.2.0 the
+        # registry's `latest` still pointed at 1.0.7 while 1.1.0 / 1.1.1 /
+        # 1.2.0 sat unused behind `next`.
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then
+            dist_tag=next
+          else
+            dist_tag=latest
+          fi
+          echo "tag=$dist_tag" >> "$GITHUB_OUTPUT"
+          # A tag/version mismatch would publish the wrong version under a
+          # right-looking tag — fail before touching the registry.
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "::error::pushed tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+          echo "Publishing ${version} to npm dist-tag: ${dist_tag}"
+
       - name: Publish to npm (Trusted Publishing via OIDC)
         if: env.HAS_NPM_TOKEN != 'true' && (github.event_name == 'push' || inputs.dry_run != 'true')
         # Trusted Publishing: no NPM_TOKEN required. The OIDC token issued
@@ -64,7 +91,7 @@ jobs:
         # publishers list (set up once at
         # https://www.npmjs.com/settings/trusted-publishers — add
         # vclike/dsh-github-companion with workflow filename `release.yml`).
-        run: npm publish --provenance --access public --tag next
+        run: npm publish --provenance --access public --tag ${{ steps.dist_tag.outputs.tag }}
 
       - name: Publish to npm (NPM_TOKEN fallback for pre-TP hosts)
         if: env.HAS_NPM_TOKEN == 'true' && (github.event_name == 'push' || inputs.dry_run != 'true')
@@ -75,9 +102,11 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
-          npm publish --access public --tag next
+          npm publish --access public --tag ${{ steps.dist_tag.outputs.tag }}
 
       - name: GitHub Release
+        # A dry-run dispatch must not create a Release either.
+        if: github.event_name == 'push' || inputs.dry_run != 'true'
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -87,5 +116,6 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           echo "## v$version released" >> "$GITHUB_STEP_SUMMARY"
+          echo "- npm dist-tag: ${{ steps.dist_tag.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- npm: https://www.npmjs.com/package/dsh-github-companion" >> "$GITHUB_STEP_SUMMARY"
           echo "- GitHub release: https://github.com/vclike/dsh-github-companion/releases/tag/v$version" >> "$GITHUB_STEP_SUMMARY"

@@ -14,7 +14,7 @@
 
 ## 推送纪律
 
-1. **一轮任务 = 一次 push**。所有修改本地聚合、本地验证通过后再推。dsh-plugin-github 本仓用 `node scripts/publish-self.mjs` 快照推送（天然单 commit）。
+1. **一轮任务 = 一次 push**。所有修改本地聚合、本地验证通过后再推。
 2. **禁组合命令** `git push && git push --tags`——两个独立步骤，tag 只在 CI 绿后推。
 3. **只推 main**；功能分支不推远程。
 4. **文档/注释/纯 md 改动**：能不推就不推（CI 已配 paths-ignore 不触发，但仍产生 commit 噪音）。
